@@ -192,7 +192,8 @@ int main(int argc, char *argv[])
         V_plane.row(3) = p0 + plane_size*u - plane_size*v;
 
         F_plane.resize(2,3);
-        F_plane << 0,1,2, 0,2,3;
+        // Flip the winding order to make normals point up
+        F_plane << 0,2,1, 0,3,2;  // Changed from: 0,1,2, 0,2,3
 
         ensure_mesh_exists(MESH_PLANE);
         viewer.data_list[MESH_PLANE].set_mesh(V_plane, F_plane);
