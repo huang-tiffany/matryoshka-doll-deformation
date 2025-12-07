@@ -4,6 +4,9 @@
 #include <igl/readOBJ.h>
 #include <igl/readOFF.h>
 #include <igl/readPLY.h>
+#include <igl/writeOBJ.h>
+#include <igl/writePLY.h>
+#include <igl/writeOFF.h>
 #include <imgui.h>
 #include "portable-file-dialogs.h"
 #include <igl/unproject.h>
@@ -23,9 +26,9 @@ const int MESH_WORKING = 0;      // The mesh being edited/displayed in edit mode
 const int MESH_OUTER_SHELL = 1;  // Outer shell in nested doll mode
 const int MESH_INNER_SHELL = 2;  // Inner shell in nested doll mode
 const int MESH_NESTED = 3;       // Nested doll mesh
-const int MESH_PLANE = 4;        // Cutting plane
-const int MESH_TOP_HALF = 5;     // Top half of split shell
-const int MESH_BOTTOM_HALF = 6;  // Bottom half of split shell
+const int MESH_PLANE = 6;        // Cutting plane
+const int MESH_TOP_HALF = 4;     // Top half of split shell
+const int MESH_BOTTOM_HALF = 5;  // Bottom half of split shell
 const int MESH_SWEPT_TOP = 7;    // Swept volume top
 const int MESH_SWEPT_BOTTOM = 8; // Swept volume bottom
 
@@ -51,6 +54,10 @@ int main(int argc, char *argv[])
     Eigen::MatrixXd V_outer, V_outer_inner_shell;
     Eigen::MatrixXi F_inner_flipped;
     Eigen::MatrixXd nested_mesh;
+    Eigen::MatrixXd top_shell_V, bottom_shell_V;
+    Eigen::MatrixXi top_shell_F, bottom_shell_F;
+
+    std::string ext;
 
     std::vector<Eigen::MatrixXd> V_dolls;
     std::vector<Eigen::MatrixXi> F_dolls;
@@ -64,7 +71,7 @@ int main(int argc, char *argv[])
     // ============ UI PARAMETERS ============
     float slider_value = 1.f;
     float shell_thickness = 0.001f;
-    int n_nests = 1;
+    int n_nests = 2;
     bool show_mesh_lines = true;  // Toggle for mesh wireframe
 
     // Inner mesh translation
@@ -81,8 +88,15 @@ int main(int argc, char *argv[])
     const double isolevel = 0;
 
     // ============ CUTTING PLANE PARAMETERS ============
-    float cutting_plane_y_coord = 0.5f;
+    float cutting_plane_max_y = 1.0f;
+    float cutting_plane_min_y = -1.0f;
+    float cutting_plane_y_coord = 0.0f;
     double plane_size = 2.0;
+
+    float max_x = 1.0f;
+    float max_z = 1.0f;
+    float min_x = -1.0f;
+    float min_z = -1.0f;
 
     // ============ VIEWER SETUP ============
     igl::opengl::glfw::Viewer viewer;
@@ -149,10 +163,19 @@ int main(int argc, char *argv[])
         ensure_mesh_exists(MESH_NESTED);
         viewer.data_list[MESH_NESTED].set_vertices(nested_mesh);
 
-        bool intersects_outer = meshes_intersect(nested_mesh, F, V_outer, F);
-        bool intersects_inner = meshes_intersect(nested_mesh, F, V_outer_inner_shell, F_inner_flipped);
+        bool intersects = false;
+        if(top_shell_V.size() > 0 && bottom_shell_V.size() > 0) {
 
-        if(intersects_outer || intersects_inner) {
+            bool intersects_top = meshes_intersect(nested_mesh, F, top_shell_V, top_shell_F);
+            bool intersects_bottom = meshes_intersect(nested_mesh, F, bottom_shell_V, bottom_shell_F);
+            intersects = intersects_top || intersects_bottom;
+        } else {
+            bool intersects_outer = meshes_intersect(nested_mesh, F, V_outer, F);
+            bool intersects_inner = meshes_intersect(nested_mesh, F, V_outer_inner_shell, F_inner_flipped);
+            intersects = intersects_outer || intersects_inner;
+        }
+
+        if(intersects) {
             viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(1.0, 0.0, 0.0));
         } else {
             viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(0.0, 1.0, 0.0));
@@ -161,6 +184,11 @@ int main(int argc, char *argv[])
 
     auto shell_changed = [&]() {
         if(V_base.size() == 0) return;
+
+        top_shell_V.resize(0,0);
+        top_shell_F.resize(0,0);
+        bottom_shell_V.resize(0,0);
+        bottom_shell_F.resize(0,0);
 
         V_outer = V_base;
         V_outer_inner_shell = offset_along_normals(V_outer, F, -shell_thickness);
@@ -172,9 +200,15 @@ int main(int argc, char *argv[])
 
         viewer.data_list[MESH_OUTER_SHELL].set_vertices(V_outer);
         viewer.data_list[MESH_OUTER_SHELL].show_faces = false;
+        viewer.data_list[MESH_OUTER_SHELL].is_visible = true;
 
         viewer.data_list[MESH_INNER_SHELL].set_mesh(V_outer_inner_shell, F_inner_flipped);
         viewer.data_list[MESH_INNER_SHELL].show_faces = false;
+        viewer.data_list[MESH_INNER_SHELL].is_visible = true;
+
+        viewer.data_list[MESH_TOP_HALF].is_visible = false;
+        viewer.data_list[MESH_BOTTOM_HALF].is_visible = false;
+        update_nested_mesh();
     };
 
     auto update_plane = [&]() {
@@ -196,9 +230,9 @@ int main(int argc, char *argv[])
 
         ensure_mesh_exists(MESH_PLANE);
         viewer.data_list[MESH_PLANE].set_mesh(V_plane, F_plane);
-        viewer.data_list[MESH_PLANE].set_colors(Eigen::RowVector3d(0.5,0.5,1.0));
+        viewer.data_list[MESH_PLANE].set_colors(Eigen::RowVector4d(0.5,0.5,1.0, .7));
         viewer.data_list[MESH_PLANE].show_faces = true;
-        viewer.data_list[MESH_PLANE].show_lines = true;
+        viewer.data_list[MESH_PLANE].show_lines = false;
         viewer.data_list[MESH_PLANE].is_visible = true;
     };
 
@@ -245,13 +279,25 @@ int main(int argc, char *argv[])
 
         // Delete meshes from MESH_PLANE onwards (keep outer, inner, nested shells)
         clear_meshes_from(MESH_PLANE);
+        top_shell_V.resize(0,0);
+        top_shell_F.resize(0,0);
+        bottom_shell_V.resize(0,0);
+        bottom_shell_F.resize(0,0);
 
         // Use the deformed mesh as base (or original if no deformation)
         V_base = (V_deformed.size() > 0) ? V_deformed : V_original;
 
         // Reset translation and cutting plane
         translate_x = translate_y = translate_z = 0.0f;
-        cutting_plane_y_coord = 0.5f;
+        cutting_plane_max_y = V_base.col(1).maxCoeff();
+        cutting_plane_min_y = V_base.col(1).minCoeff();
+        max_z = V_base.col(2).maxCoeff();
+        min_z = V_base.col(2).minCoeff();
+        max_x = V_base.col(0).maxCoeff();
+        min_x = V_base.col(0).minCoeff();
+        cutting_plane_y_coord = (cutting_plane_max_y+cutting_plane_min_y)/2;
+        translate_y = .1;
+        slider_value = .5;
 
         // Ensure we have all needed meshes
         ensure_mesh_exists(MESH_NESTED);
@@ -270,8 +316,8 @@ int main(int argc, char *argv[])
         viewer.data_list[MESH_NESTED].is_visible = true;
 
         // Apply wireframe setting to all visible meshes
-        viewer.data_list[MESH_OUTER_SHELL].show_lines = show_mesh_lines;
-        viewer.data_list[MESH_INNER_SHELL].show_lines = show_mesh_lines;
+        viewer.data_list[MESH_OUTER_SHELL].show_lines = true;
+        viewer.data_list[MESH_INNER_SHELL].show_lines = true;
         viewer.data_list[MESH_NESTED].show_lines = show_mesh_lines;
 
         shell_changed();
@@ -290,64 +336,10 @@ int main(int argc, char *argv[])
             viewer.data_list[MESH_PLANE].is_visible = false;
         }
 
-        auto create_closed_shell_half = [](
-                                            const Eigen::MatrixXd& outer_V, const Eigen::MatrixXi& outer_F,
-                                            const Eigen::MatrixXd& inner_V, const Eigen::MatrixXi& inner_F,
-                                            Eigen::MatrixXd& shell_V, Eigen::MatrixXi& shell_F) {
-
-            int n_outer = outer_V.rows();
-            int n_inner = inner_V.rows();
-
-            shell_V.resize(n_outer + n_inner, 3);
-            shell_V.block(0, 0, n_outer, 3) = outer_V;
-            shell_V.block(n_outer, 0, n_inner, 3) = inner_V;
-
-            int n_outer_faces = outer_F.rows();
-            int n_inner_faces = inner_F.rows();
-
-            shell_F.resize(n_outer_faces + n_inner_faces, 3);
-            shell_F.block(0, 0, n_outer_faces, 3) = outer_F;
-
-            for(int i = 0; i < n_inner_faces; i++) {
-                shell_F.row(n_outer_faces + i) = inner_F.row(i).array() + n_outer;
-            }
-        };
-
-        Eigen::MatrixXd outer_top_V, outer_bottom_V;
-        Eigen::MatrixXi outer_top_F, outer_bottom_F;
-        bool outer_success = split_mesh_open(V_outer, F, outer_top_V, outer_top_F,
-                                             outer_bottom_V, outer_bottom_F, cutting_plane_y_coord);
-
-        Eigen::MatrixXd inner_shell_top_V, inner_shell_bottom_V;
-        Eigen::MatrixXi inner_shell_top_F, inner_shell_bottom_F;
-        bool inner_success = split_mesh_open(V_outer_inner_shell, F,
-                                             inner_shell_top_V, inner_shell_top_F,
-                                             inner_shell_bottom_V, inner_shell_bottom_F, cutting_plane_y_coord);
-
-        if(!outer_success || !inner_success) {
-            std::cerr << "Failed to split shell meshes" << std::endl;
-            return;
-        }
-
-        inner_shell_top_F.col(1).swap(inner_shell_top_F.col(2));
-        inner_shell_bottom_F.col(1).swap(inner_shell_bottom_F.col(2));
-
-        Eigen::MatrixXd top_shell_V, bottom_shell_V;
-        Eigen::MatrixXi top_shell_F, bottom_shell_F;
-
-        create_closed_shell_half(outer_top_V, outer_top_F,
-                                 inner_shell_top_V, inner_shell_top_F,
-                                 top_shell_V, top_shell_F);
-
-        create_closed_shell_half(outer_bottom_V, outer_bottom_F,
-                                 inner_shell_bottom_V, inner_shell_bottom_F,
-                                 bottom_shell_V, bottom_shell_F);
-
-        Eigen::RowVector3d translationUp(0, 0.15, 0);
-        Eigen::RowVector3d translationDown(0, -0.15, 0);
-
-        top_shell_V = top_shell_V.rowwise() + translationUp;
-        bottom_shell_V = bottom_shell_V.rowwise() + translationDown;
+        split_shell_halves(V_outer, F,
+                           top_shell_V, top_shell_F,
+                           bottom_shell_V, bottom_shell_F,
+                           cutting_plane_y_coord, shell_thickness);
 
         // Hide outer and inner shells
         viewer.data_list[MESH_OUTER_SHELL].is_visible = false;
@@ -357,30 +349,32 @@ int main(int argc, char *argv[])
         ensure_mesh_exists(MESH_BOTTOM_HALF);
 
         viewer.data_list[MESH_TOP_HALF].set_mesh(top_shell_V, top_shell_F);
-        viewer.data_list[MESH_TOP_HALF].show_faces = true;
-        viewer.data_list[MESH_TOP_HALF].show_lines = show_mesh_lines;
+        viewer.data_list[MESH_TOP_HALF].show_faces = false;
+        viewer.data_list[MESH_TOP_HALF].show_lines = true;
         viewer.data_list[MESH_TOP_HALF].set_colors(Eigen::RowVector3d(0.7, 0.7, 0.9));
         viewer.data_list[MESH_TOP_HALF].face_based = false;
         viewer.data_list[MESH_TOP_HALF].is_visible = true;
 
         viewer.data_list[MESH_BOTTOM_HALF].set_mesh(bottom_shell_V, bottom_shell_F);
-        viewer.data_list[MESH_BOTTOM_HALF].show_faces = true;
-        viewer.data_list[MESH_BOTTOM_HALF].show_lines = show_mesh_lines;
+        viewer.data_list[MESH_BOTTOM_HALF].show_faces = false;
+        viewer.data_list[MESH_BOTTOM_HALF].show_lines = true;
         viewer.data_list[MESH_BOTTOM_HALF].set_colors(Eigen::RowVector3d(0.7, 0.7, 0.9));
         viewer.data_list[MESH_BOTTOM_HALF].face_based = false;
         viewer.data_list[MESH_BOTTOM_HALF].is_visible = true;
 
-        bool intersects_outer = meshes_intersect(nested_mesh, F, V_outer, F);
-        bool intersects_inner = meshes_intersect(nested_mesh, F, V_outer_inner_shell, F_inner_flipped);
-
-        if(intersects_outer || intersects_inner) {
-            viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(1.0, 0.0, 0.0));
-        } else {
-            viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(0.0, 1.0, 0.0));
-        }
-
         viewer.data_list[MESH_NESTED].show_lines = show_mesh_lines;
         viewer.data_list[MESH_NESTED].face_based = false;
+    };
+
+    auto auto_size_mesh = [&]() {
+        if(V_base.size() == 0) return;
+        if(top_shell_V.size() == 0 && bottom_shell_V.size() == 0) {
+            visualize_shell_split();
+        }
+
+        Eigen::RowVector3d translation(translate_x, translate_y, translate_z);
+        slider_value = search_scale(V_base, F, top_shell_V, top_shell_F, bottom_shell_V, bottom_shell_F, translation);
+        update_nested_mesh();
     };
 
     auto visualize_swept_volume = [&]() {
@@ -391,23 +385,22 @@ int main(int argc, char *argv[])
 
         const auto & transform_top = [](const double t)->Eigen::Affine3d {
             Eigen::Affine3d T = Eigen::Affine3d::Identity();
-            T.translate(Eigen::Vector3d(-0.5,0,0));
-            T.rotate(Eigen::AngleAxisd(t*0.5*igl::PI,Eigen::Vector3d(0,0,1)));
-            T.translate(Eigen::Vector3d(0.5,0,0));
+            //T.translate(Eigen::Vector3d(-0.5,0,0));
+            //T.rotate(Eigen::AngleAxisd(t*0.5*igl::PI,Eigen::Vector3d(0,0,1)));
+            T.translate(Eigen::Vector3d(0.0,-.5 * t,0.0));
             return T;
         };
 
         const auto & transform_bottom = [](const double t)->Eigen::Affine3d {
             Eigen::Affine3d T = Eigen::Affine3d::Identity();
-            T.translate(Eigen::Vector3d(0.5,0,0));
-            T.rotate(Eigen::AngleAxisd(t*0.5*igl::PI,Eigen::Vector3d(0,0,1)));
-            T.translate(Eigen::Vector3d(-0.5,0,0));
+            //T.translate(Eigen::Vector3d(0.5,0,0));
+            //T.rotate(Eigen::AngleAxisd(t*0.5*igl::PI,Eigen::Vector3d(0,0,1)));
+            T.translate(Eigen::Vector3d(0.0,.5 * t,0.0));
             return T;
         };
 
-        if (viewer.data_list.size() < MESH_BOTTOM_HALF + 1) {
-            std::cerr << "Must visualize shell split first!" << std::endl;
-            return;
+        if(top_shell_V.size() == 0 && bottom_shell_V.size() == 0) {
+            visualize_shell_split();
         }
 
         igl::swept_volume(viewer.data_list[MESH_TOP_HALF].V, viewer.data_list[MESH_TOP_HALF].F,
@@ -416,25 +409,62 @@ int main(int argc, char *argv[])
         igl::swept_volume(viewer.data_list[MESH_BOTTOM_HALF].V, viewer.data_list[MESH_BOTTOM_HALF].F,
                           transform_bottom, time_steps, grid_size, isolevel, SV_bottom, SF_bottom);
 
-        Eigen::RowVector3d translationUp(0, 0.5, 0);
-        Eigen::RowVector3d translationDown(0, -0.5, 0);
-
-        SV_top = SV_top.rowwise() + translationUp;
-        SV_bottom = SV_bottom.rowwise() + translationDown;
-
         ensure_mesh_exists(MESH_SWEPT_BOTTOM);
 
         viewer.data_list[MESH_SWEPT_TOP].set_mesh(SV_top, SF_top);
         viewer.data_list[MESH_SWEPT_TOP].show_faces = true;
-        viewer.data_list[MESH_SWEPT_TOP].show_lines = show_mesh_lines;
-        viewer.data_list[MESH_SWEPT_TOP].set_colors(Eigen::RowVector3d(0.5, 0.8, 0.8));
+        viewer.data_list[MESH_SWEPT_TOP].show_lines = false;
+        viewer.data_list[MESH_SWEPT_TOP].set_colors(Eigen::RowVector4d(0.5, 0.8, 0.8, 0.1));
         viewer.data_list[MESH_SWEPT_TOP].is_visible = true;
 
         viewer.data_list[MESH_SWEPT_BOTTOM].set_mesh(SV_bottom, SF_bottom);
         viewer.data_list[MESH_SWEPT_BOTTOM].show_faces = true;
-        viewer.data_list[MESH_SWEPT_BOTTOM].show_lines = show_mesh_lines;
-        viewer.data_list[MESH_SWEPT_BOTTOM].set_colors(Eigen::RowVector3d(0.5, 0.8, 0.8));
+        viewer.data_list[MESH_SWEPT_BOTTOM].show_lines = false;
+        viewer.data_list[MESH_SWEPT_BOTTOM].set_colors(Eigen::RowVector4d(0.5, 0.8, 0.8, 0.1));
         viewer.data_list[MESH_SWEPT_BOTTOM].is_visible = true;
+    };
+
+    auto write_mesh = [&](const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, const std::string path, const std::string file) {
+        bool success = false;
+        std::string full_path = path + "/" + file + "." + ext;
+        if (ext == "obj") {
+            success = igl::writeOBJ(full_path, V, F);
+        } else if (ext == "ply") {
+            success = igl::writePLY(full_path, V, F);
+        } else if (ext == "off") {
+            success = igl::writeOFF(full_path, V, F);
+        }
+    };
+
+    auto generate_dolls = [&]() {
+        if(V_base.size() == 0) return;
+
+        if(top_shell_V.size() == 0 && bottom_shell_V.size() == 0) {
+            visualize_shell_split();
+        }
+
+        auto folder = pfd::select_folder("Choose a folder to save meshes", ".");
+        std::string path = folder.result();
+
+        if (folder.result().empty()) {
+            return;
+        }
+
+        write_mesh(nested_mesh, F, path, "0");
+
+        write_mesh(top_shell_V, top_shell_F, path, "1_top");
+        write_mesh(bottom_shell_V, bottom_shell_F, path, "1_bottom");
+
+        Eigen::MatrixXd curr_top_V = top_shell_V;
+        Eigen::MatrixXd curr_bottom_V = bottom_shell_V;
+        for(int i = 2; i < n_nests; i++) {
+            curr_top_V = resize_mesh(curr_top_V, 1/slider_value);
+            curr_bottom_V = resize_mesh(curr_bottom_V, 1/slider_value);
+
+            write_mesh(curr_top_V, top_shell_F, path, std::to_string(i)+"_top");
+            write_mesh(curr_bottom_V, bottom_shell_F, path, std::to_string(i)+"_bottom");
+        }
+
     };
 
     auto load_mesh = [&](const std::string& filename) {
@@ -442,14 +472,22 @@ int main(int argc, char *argv[])
 
         if (filename.find(".obj") != std::string::npos) {
             success = igl::readOBJ(filename, V_original, F_original);
+            ext = "obj";
         } else if (filename.find(".off") != std::string::npos) {
             success = igl::readOFF(filename, V_original, F_original);
+            ext = "off";
         } else if (filename.find(".ply") != std::string::npos) {
             success = igl::readPLY(filename, V_original, F_original);
+            ext = "ply";
         }
 
         if (success) {
             F = F_original;
+
+            // center on origin
+            Eigen::RowVector3d centroid = V_original.colwise().mean();
+            V_original.rowwise() -= centroid;
+
             V_working = V_original;
             V_deformed.resize(0, 0);  // Clear any previous deformation
 
@@ -466,9 +504,65 @@ int main(int argc, char *argv[])
         return success;
     };
 
+
+
     // ============ UI CALLBACKS ============
 
     std::function<void()> ui_edit_mode, ui_nested_doll_mode;
+
+    bool animating = false;
+    double t = 0;
+    double ANIMATION_LENGTH = 7;
+    bool stop_time = false;
+    Eigen::MatrixXd original_top_shell_V, original_bottom_shell_V;
+
+    auto animate_removal = [&](double dt) {
+        if(stop_time) return;
+
+        t += dt;
+        Eigen::RowVector3d delta_top(0, cutting_plane_max_y * dt/ANIMATION_LENGTH, 0);
+        Eigen::RowVector3d delta_bottom(0, cutting_plane_min_y * dt/ANIMATION_LENGTH, 0);
+        top_shell_V.rowwise() += delta_top;
+        bottom_shell_V.rowwise() += delta_bottom;
+
+        bool intersects_top = meshes_intersect(nested_mesh, F, top_shell_V, top_shell_F);
+        bool intersects_bottom = meshes_intersect(nested_mesh, F, bottom_shell_V, bottom_shell_F);
+        bool intersects = intersects_top || intersects_bottom;
+
+        if(intersects) {
+            viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(1.0, 0.0, 0.0));
+            stop_time = true;
+        } else {
+            //viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(0.0, 1.0, 0.0));
+        }
+
+        viewer.data_list[MESH_BOTTOM_HALF].set_vertices(bottom_shell_V);
+        viewer.data_list[MESH_TOP_HALF].set_vertices(top_shell_V);
+
+        if(t >= ANIMATION_LENGTH) {
+            menu.callback_draw_viewer_menu = ui_nested_doll_mode;
+            top_shell_V = original_top_shell_V;
+            bottom_shell_V = original_bottom_shell_V;
+            viewer.data_list[MESH_BOTTOM_HALF].set_vertices(bottom_shell_V);
+            viewer.data_list[MESH_TOP_HALF].set_vertices(top_shell_V);
+            animating = false;
+        }
+    };
+
+    static double last_time = 0;
+
+    viewer.callback_pre_draw = [&](igl::opengl::glfw::Viewer & viewer) -> bool
+    {
+        double current_time = glfwGetTime();
+        double dt = current_time - last_time;
+        last_time = current_time;
+
+        if(animating) {
+            animate_removal(dt);
+        }
+
+        return false;
+    };
 
     ui_edit_mode = [&]() {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.2f, 1.0f));
@@ -536,9 +630,23 @@ int main(int argc, char *argv[])
         ImGui::Spacing();
 
         if (ImGui::Button("Apply Deformation & Continue", ImVec2(-1, 0))) {
+            if(V_original.size() == 0) return;
             apply_deformation();
             setup_nested_doll_mode();
             menu.callback_draw_viewer_menu = ui_nested_doll_mode;
+        }
+    };
+
+    auto ui_doll_removal_mode = [&]() {
+        ImGui::Text("=== ANIMATING REMOVAL ===");
+        if (ImGui::Button("Return", ImVec2(-1, 0))) {
+            menu.callback_draw_viewer_menu = ui_nested_doll_mode;
+            top_shell_V = original_top_shell_V;
+            bottom_shell_V = original_bottom_shell_V;
+            animating = false;
+            viewer.data_list[MESH_BOTTOM_HALF].set_vertices(bottom_shell_V);
+            viewer.data_list[MESH_TOP_HALF].set_vertices(top_shell_V);
+            return;
         }
     };
 
@@ -550,12 +658,7 @@ int main(int argc, char *argv[])
 
         // Wireframe toggle
         if (ImGui::Checkbox("Show Wireframe", &show_mesh_lines)) {
-            // Apply to all visible meshes
-            for(size_t i = 0; i < viewer.data_list.size(); i++) {
-                if(viewer.data_list[i].is_visible) {
-                    viewer.data_list[i].show_lines = show_mesh_lines;
-                }
-            }
+            viewer.data_list[MESH_NESTED].show_lines = show_mesh_lines;
         }
         ImGui::Spacing();
         ImGui::Separator();
@@ -575,9 +678,10 @@ int main(int argc, char *argv[])
             V_deformed.resize(0, 0);
             V_working = V_original;
             translate_x = translate_y = translate_z = 0.0f;
+            translate_y = 0.002f;
             slider_value = 1.0f;
             shell_thickness = 0.001f;
-            cutting_plane_y_coord = 0.5f;
+            cutting_plane_y_coord = 0.0f;
 
             // Set to start from original and go to edit mode
             start_from_original = 1;
@@ -600,11 +704,10 @@ int main(int argc, char *argv[])
             shell_changed();
         }
 
-        if(ImGui::SliderInt("Number of Nests", &n_nests, 1, 10)) {
-            // Future implementation
+        if(ImGui::SliderInt("Number of Dolls", &n_nests, 2, 10)) {
         }
 
-        if(ImGui::SliderFloat("Cutting Plane Y", &cutting_plane_y_coord, -1, 1)) {
+        if(ImGui::SliderFloat("Cutting Plane Y", &cutting_plane_y_coord, cutting_plane_min_y, cutting_plane_max_y)) {
             update_plane();
         }
 
@@ -615,13 +718,13 @@ int main(int argc, char *argv[])
         ImGui::Text("Translate Inner Mesh");
 
         bool translation_changed = false;
-        if (ImGui::SliderFloat("Translate X", &translate_x, -1.0f, 1.0f)) {
+        if (ImGui::SliderFloat("Translate X", &translate_x, 2*min_x, 2*max_x)) {
             translation_changed = true;
         }
-        if (ImGui::SliderFloat("Translate Y", &translate_y, -1.0f, 1.0f)) {
+        if (ImGui::SliderFloat("Translate Y", &translate_y, 2*cutting_plane_min_y, 2*cutting_plane_max_y)) {
             translation_changed = true;
         }
-        if (ImGui::SliderFloat("Translate Z", &translate_z, -1.0f, 1.0f)) {
+        if (ImGui::SliderFloat("Translate Z", &translate_z, 2*min_z, 2*max_z)) {
             translation_changed = true;
         }
 
@@ -638,19 +741,32 @@ int main(int argc, char *argv[])
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ImGui::Button("Visualize Shell Split", ImVec2(-1, 0))) {
+        if (ImGui::Button("Split Mesh", ImVec2(-1, 0))) {
             if(V_base.size() == 0) return;
             visualize_shell_split();
         }
 
-        if (ImGui::Button("Visualize Swept Volume", ImVec2(-1, 0))) {
+        if (ImGui::Button("Auto-size", ImVec2(-1, 0))) {
             if(V_base.size() == 0) return;
-            visualize_swept_volume();
+            auto_size_mesh();
+        }
+
+        if (ImGui::Button("Visualize Removal", ImVec2(-1, 0))) {
+            if(V_base.size() == 0) return;
+            if(top_shell_V.size() == 0 || bottom_shell_V.size() == 0) {
+                visualize_shell_split();
+            }
+            t = 0;
+            animating = true;
+            original_top_shell_V = top_shell_V;
+            original_bottom_shell_V = bottom_shell_V;
+            stop_time = false;
+            menu.callback_draw_viewer_menu = ui_doll_removal_mode;
         }
 
         if (ImGui::Button("Generate dolls...", ImVec2(-1, 0))) {
             if(V_base.size() == 0) return;
-            std::cout << "Generate dolls - Coming soon!" << std::endl;
+            generate_dolls();
         }
     };
 
@@ -735,9 +851,10 @@ int main(int argc, char *argv[])
     };
 
     // ============ INITIALIZATION ============
-
+    viewer.core().is_animating = true;
     menu.callback_draw_viewer_menu = ui_edit_mode;
     viewer.launch();
+
 
     return 0;
 }

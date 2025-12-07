@@ -2,11 +2,41 @@
 #include <igl/copyleft/cgal/intersect_with_half_space.h>
 
 Eigen::MatrixXd resize_mesh(Eigen::MatrixXd V, double scale) {
-    Eigen::RowVector3d centroid = V.colwise().mean();
-    V.rowwise() -= centroid;
+    Eigen::RowVector3d bottom_center;
+    bottom_center(0) = V.col(0).mean();
+    bottom_center(1) = V.col(1).minCoeff();
+    bottom_center(2) = V.col(2).mean();
+
+    V.rowwise() -= bottom_center;
     V *= scale;
-    V.rowwise() += centroid;
+    V.rowwise() += bottom_center;
+
     return V;
+}
+
+double search_scale(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F,
+                    const Eigen::MatrixXd &V_top, const Eigen::MatrixXi &F_top,
+                    const Eigen::MatrixXd &V_bottom, const Eigen::MatrixXi &F_bottom, Eigen::RowVector3d translation) {
+    double scale_min = 0.0;
+    double scale_max = 1.0;
+    double epsilon = 1e-3;
+
+    while (scale_max - scale_min > epsilon) {
+        double scale_mid = (scale_min + scale_max) / 2.0;
+        Eigen::MatrixXd V_scaled = resize_mesh(V, scale_mid);
+
+        V_scaled = V_scaled.rowwise() + translation;
+        bool intersects_top = meshes_intersect(V_scaled, F, V_top, F_top);
+        bool intersects_bottom = meshes_intersect(V_scaled, F, V_bottom, F_bottom);
+
+        if (intersects_top || intersects_bottom) {
+            scale_max = scale_mid;
+        } else {
+            scale_min = scale_mid;
+        }
+    }
+
+    return scale_min;
 }
 
 bool meshes_intersect(
@@ -32,6 +62,32 @@ std::pair<Eigen::MatrixXd, Eigen::MatrixXi> create_shell(const Eigen::MatrixXd &
     igl::copyleft::cgal::mesh_boolean(V_outer, F, V, F, igl::MESH_BOOLEAN_TYPE_MINUS, V_shell, F_shell);
 
     return std::make_pair(V_shell, F_shell);
+}
+
+bool split_shell_halves(const Eigen::MatrixXd &V_in, const Eigen::MatrixXi &F_in,
+                     Eigen::MatrixXd &top_V, Eigen::MatrixXi &top_F,
+                     Eigen::MatrixXd &bottom_V, Eigen::MatrixXi &bottom_F,
+                        double y_coord, double offset) {
+
+    Eigen::MatrixXd V_outer = offset_along_normals(V_in, F_in, -offset);
+
+    // need to resolve self intersect?
+
+    Eigen::MatrixXd V_shell;
+    Eigen::MatrixXi F_shell;
+
+    igl::copyleft::cgal::mesh_boolean(V_in, F_in, V_outer, F_in, igl::MESH_BOOLEAN_TYPE_MINUS, V_shell, F_shell);
+
+    Eigen::RowVector3d p(0, y_coord, 0);
+    Eigen::RowVector3d n(0, -1, 0);
+
+    Eigen::VectorXi J;
+    igl::copyleft::cgal::intersect_with_half_space(V_shell, F_shell, p, n, top_V, top_F, J);
+
+    n = -n;
+    igl::copyleft::cgal::intersect_with_half_space(V_shell, F_shell, p, n, bottom_V, bottom_F, J);
+
+    return true;
 }
 
 
