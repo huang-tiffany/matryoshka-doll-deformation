@@ -6,7 +6,7 @@
 #include <igl/copyleft/cgal/mesh_boolean.h>
 
 Eigen::MatrixXd resize_mesh(Eigen::MatrixXd V, double scale);
-
+double volume(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F);
 double search_scale(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F,
                     const Eigen::MatrixXd &V_top, const Eigen::MatrixXi &F_top,
                     const Eigen::MatrixXd &V_bottom, const Eigen::MatrixXi &F_bottom, Eigen::RowVector3d translation);

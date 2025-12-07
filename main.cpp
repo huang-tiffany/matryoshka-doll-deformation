@@ -12,6 +12,7 @@
 #include <igl/unproject.h>
 #include <igl/unproject_onto_mesh.h>
 #include <igl/swept_volume.h>
+#include <igl/volume.h>
 #include <iostream>
 #include <cmath>
 #include "manip.h"
@@ -73,6 +74,7 @@ int main(int argc, char *argv[])
     float shell_thickness = 0.001f;
     int n_nests = 2;
     bool show_mesh_lines = true;  // Toggle for mesh wireframe
+    float fixed_menu_width = 250.f;
 
     // Inner mesh translation
     float translate_x = 0.0f;
@@ -97,6 +99,10 @@ int main(int argc, char *argv[])
     float max_z = 1.0f;
     float min_x = -1.0f;
     float min_z = -1.0f;
+
+    double outer_volume = 1.f;
+    double inner_volume = 1.f;
+    double total_ratio = 1.f;
 
     // ============ VIEWER SETUP ============
     igl::opengl::glfw::Viewer viewer;
@@ -180,6 +186,8 @@ int main(int argc, char *argv[])
         } else {
             viewer.data_list[MESH_NESTED].set_colors(Eigen::RowVector3d(0.0, 1.0, 0.0));
         }
+
+        inner_volume = volume(nested_mesh, F);
     };
 
     auto shell_changed = [&]() {
@@ -192,6 +200,8 @@ int main(int argc, char *argv[])
 
         V_outer = V_base;
         V_outer_inner_shell = offset_along_normals(V_outer, F, -shell_thickness);
+
+        outer_volume = volume(V_outer_inner_shell, F);
 
         F_inner_flipped = F;
         F_inner_flipped.col(1).swap(F_inner_flipped.col(2));
@@ -296,8 +306,10 @@ int main(int argc, char *argv[])
         max_x = V_base.col(0).maxCoeff();
         min_x = V_base.col(0).minCoeff();
         cutting_plane_y_coord = (cutting_plane_max_y+cutting_plane_min_y)/2;
+        plane_size = .75 * std::max(max_x-min_x, max_z-min_z);
         translate_y = .1;
         slider_value = .5;
+        total_ratio = std::pow(1/slider_value, n_nests - 1);
 
         // Ensure we have all needed meshes
         ensure_mesh_exists(MESH_NESTED);
@@ -565,6 +577,7 @@ int main(int argc, char *argv[])
     };
 
     ui_edit_mode = [&]() {
+        ImGui::Dummy(ImVec2(fixed_menu_width, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.2f, 1.0f));
         ImGui::Text("=== CLAY SCULPTING MODE ===");
         ImGui::PopStyleColor();
@@ -638,28 +651,33 @@ int main(int argc, char *argv[])
     };
 
     auto ui_doll_removal_mode = [&]() {
+        ImGui::Dummy(ImVec2(fixed_menu_width, 0.0f));
         ImGui::Text("=== ANIMATING REMOVAL ===");
         if (ImGui::Button("Return", ImVec2(-1, 0))) {
-            menu.callback_draw_viewer_menu = ui_nested_doll_mode;
             top_shell_V = original_top_shell_V;
             bottom_shell_V = original_bottom_shell_V;
             animating = false;
             viewer.data_list[MESH_BOTTOM_HALF].set_vertices(bottom_shell_V);
             viewer.data_list[MESH_TOP_HALF].set_vertices(top_shell_V);
-            return;
+            menu.callback_draw_viewer_menu = ui_nested_doll_mode;
         }
     };
 
     ui_nested_doll_mode = [&]() {
+        ImGui::Dummy(ImVec2(fixed_menu_width, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.2f, 0.8f, 1.0f, 1.0f));
         ImGui::Text("=== NESTED DOLL DESIGN MODE ===");
         ImGui::PopStyleColor();
         ImGui::Spacing();
 
+        ImGui::Text("Nesting efficiency: %.1f%%", inner_volume/outer_volume * 100.0f);
+
+        ImGui::Text("Scale Ratio, Largest to Smallest Doll: %.3fx", total_ratio);
+
         // Wireframe toggle
-        if (ImGui::Checkbox("Show Wireframe", &show_mesh_lines)) {
-            viewer.data_list[MESH_NESTED].show_lines = show_mesh_lines;
-        }
+        //if (ImGui::Checkbox("Show Wireframe", &show_mesh_lines)) {
+        //    viewer.data_list[MESH_NESTED].show_lines = show_mesh_lines;
+        //}
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -698,6 +716,7 @@ int main(int argc, char *argv[])
 
         if (ImGui::SliderFloat("Nested Scale", &slider_value, 0.0f, 1.0f)) {
             update_nested_mesh();
+            total_ratio = std::pow(1/slider_value, n_nests - 1);
         }
 
         if (ImGui::SliderFloat("Shell Thickness", &shell_thickness, 0.001f, 0.1f)) {
@@ -705,6 +724,7 @@ int main(int argc, char *argv[])
         }
 
         if(ImGui::SliderInt("Number of Dolls", &n_nests, 2, 10)) {
+            total_ratio = std::pow(1/slider_value, n_nests - 1);
         }
 
         if(ImGui::SliderFloat("Cutting Plane Y", &cutting_plane_y_coord, cutting_plane_min_y, cutting_plane_max_y)) {

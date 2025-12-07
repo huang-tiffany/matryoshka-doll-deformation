@@ -14,6 +14,20 @@ Eigen::MatrixXd resize_mesh(Eigen::MatrixXd V, double scale) {
     return V;
 }
 
+double volume(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F) {
+    double vol = 0.0;
+    for (int i = 0; i < F.rows(); i++) {
+        Eigen::Vector3d v0 = V.row(F(i, 0));
+        Eigen::Vector3d v1 = V.row(F(i, 1));
+        Eigen::Vector3d v2 = V.row(F(i, 2));
+
+        vol += v0.dot(v1.cross(v2)) / 6.0;
+    }
+
+    vol = std::abs(vol);
+    return vol;
+}
+
 double search_scale(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F,
                     const Eigen::MatrixXd &V_top, const Eigen::MatrixXi &F_top,
                     const Eigen::MatrixXd &V_bottom, const Eigen::MatrixXi &F_bottom, Eigen::RowVector3d translation) {
